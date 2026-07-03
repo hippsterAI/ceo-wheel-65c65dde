@@ -1,0 +1,586 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>CEO Wheel — ProofWorks</title>
+
+<!-- PWA -->
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#0a1628">
+<!-- iOS home-screen install -->
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="CEO Wheel">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" type="image/png" href="icon-192.png">
+<style>
+*{margin:0;padding:0;box-sizing:border-box;}
+body{background:#0a1628;font-family:'Segoe UI',Arial,sans-serif;display:flex;flex-direction:column;align-items:center;padding:12px;min-height:100vh;}
+.card{width:min(99vw,860px);background:#0a1628;padding:16px;}
+svg{width:100%;height:auto;display:block;overflow:visible;}
+#info{width:min(99vw,860px);margin-top:10px;background:rgba(0,0,0,0.5);border-radius:10px;padding:14px 18px;min-height:70px;border-left:5px solid #555;}
+#info.ok{border-left-color:#4caf50;}#info.warn{border-left-color:#ff9800;}#info.bad{border-left-color:#f44336;}
+.iname{font-size:16px;font-weight:700;color:#fff;margin-bottom:3px;}
+.ibadge{display:inline-block;font-size:11px;font-weight:700;padding:2px 10px;border-radius:20px;margin:3px 0 6px;text-transform:uppercase;}
+.itext{font-size:13px;color:#88aabb;line-height:1.7;}
+.idri{font-size:11px;color:#557788;margin-top:5px;}
+.ihint{font-size:13px;color:#557788;}
+/* Status modal */
+.modal-ov{position:fixed;inset:0;background:rgba(0,0,0,0.7);display:none;align-items:center;justify-content:center;z-index:100;padding:16px;}
+.modal-ov.show{display:flex;}
+.modal-box{width:min(92vw,360px);background:#12233f;border-radius:14px;padding:22px;box-shadow:0 12px 40px rgba(0,0,0,0.6);border:1px solid rgba(120,150,220,0.25);}
+.modal-title{font-size:18px;font-weight:700;color:#fff;margin-bottom:16px;}
+.modal-colors{display:flex;gap:10px;margin-bottom:16px;}
+.cbtn{flex:1;padding:12px 0;border-radius:9px;border:2px solid transparent;background:rgba(255,255,255,0.08);color:#cddffb;font-size:13px;font-weight:700;cursor:pointer;text-transform:uppercase;letter-spacing:.5px;transition:.12s;}
+.cbtn[data-c="green"].sel{background:#4caf50;color:#08240c;border-color:#a5f0aa;}
+.cbtn[data-c="amber"].sel{background:#ff9800;color:#301c00;border-color:#ffd699;}
+.cbtn[data-c="red"].sel{background:#f44336;color:#320505;border-color:#ffb3ac;}
+.modal-notes{width:100%;padding:11px 12px;border-radius:9px;border:1px solid rgba(120,150,220,0.35);background:#0a1628;color:#fff;font-size:14px;margin-bottom:18px;}
+.modal-notes::placeholder{color:#557788;}
+.modal-updated{font-size:12px;color:#6b8ba3;margin-bottom:16px;}
+.modal-actions{display:flex;gap:10px;justify-content:flex-end;}
+.mbtn{padding:10px 20px;border-radius:9px;border:none;font-size:14px;font-weight:700;cursor:pointer;}
+.mbtn-cancel{background:rgba(255,255,255,0.1);color:#cddffb;}
+.mbtn-save{background:#3a6df0;color:#fff;}
+</style>
+</head>
+<body>
+<div class="card">
+<svg id="svg" viewBox="-420 -420 840 840" xmlns="http://www.w3.org/2000/svg"></svg>
+</div>
+<div id="info"><div class="ihint">Tap any department to set its health status</div></div>
+
+<div id="modal" class="modal-ov">
+  <div class="modal-box">
+    <div id="mTitle" class="modal-title"></div>
+    <div class="modal-colors">
+      <button class="cbtn" data-c="green">Green</button>
+      <button class="cbtn" data-c="amber">Amber</button>
+      <button class="cbtn" data-c="red">Red</button>
+    </div>
+    <input id="mNotes" class="modal-notes" type="text" maxlength="120" placeholder="One-line note…">
+    <div id="mUpdated" class="modal-updated"></div>
+    <div class="modal-actions">
+      <button id="mCancel" class="mbtn mbtn-cancel">Cancel</button>
+      <button id="mSave" class="mbtn mbtn-save">Save</button>
+    </div>
+  </div>
+</div>
+<script>
+const NS='http://www.w3.org/2000/svg';
+const svg=document.getElementById('svg');
+const CX=0,CY=0;
+
+// RINGS from outside to inside (matching image exactly):
+// R_QUAD      = floating quad labels (A-1, B-2 etc) — outside everything
+// R_CODE      = dark ring with A-2-1, A-2-2 codes
+// R_DEPT      = navy blue dept names (curved text)
+// R_SUB       = 3 sub-function slices (radial text)
+// INFLUENCE RINGS x12 = stacked toward CEO, lowest reach outermost
+// HUB         = navy CEO
+
+const R_QUAD_LBL = 360;  // floating labels
+const R_CODE_OUT = 340, R_CODE_IN = 310;
+const R_DEPT_OUT = 308, R_DEPT_IN = 248;
+const R_SUB_OUT  = 246, R_SUB_IN  = 0;   // extend subs all way to center
+
+// 12 influence rings between R_SUB_IN and hub
+// sorted lowest reach first (outermost) to highest reach last (innermost)
+const R_HUB = 42;
+const AVAIL = R_SUB_IN - R_HUB - 4; // ~102px for 12 rings
+const RING_W = Math.floor(AVAIL/12)-1; // ~7px each
+
+const N=12, SDEG=360/N, GAP=0.7, START=-15;
+
+const DEPTS=[
+  {name:'Research &\nDevelopment',q:'A-2',st:'green',cs:'COS',
+   c:['#5533aa','#6644bb','#8866cc'],reach:11,
+   subs:['Product Research','Development','Pilot Projects'],codes:['A-2-1','A-2-2','A-2-3'],
+   detail:'3 pilot projects running. Roadmap approved Q4.',dri:'CTO · Rachel Nguyen'},
+  {name:'Business\nChannels',q:'A-3',st:'green',cs:'COS',
+   c:['#2a1060','#3a1870','#4a2880'],reach:9,
+   subs:['Channel Research','Negotiations','Channel Mgmt'],codes:['A-3-1','A-3-2','A-3-3'],
+   detail:'2 deals in final stage. Channel expansion on track.',dri:'CBDO · Kevin Marsh'},
+  {name:'Staff\nServices',q:'B-1',st:'amber',cs:'COO',
+   c:['#b8a800','#c8b810','#d8cc30'],reach:8,
+   subs:['Organization','Human Balance Sheet','Personnel Handling'],codes:['B-1-1','B-1-2','B-1-3'],
+   detail:'2 director roles open 90+ days. Comp review pending.',dri:'COO · Lisa Tran'},
+  {name:'Communications',q:'B-2',st:'amber',cs:'COO',
+   c:['#8a6030','#9a7040','#aa8050'],reach:7,
+   subs:['Design','Systems','Maintenance'],codes:['B-2-1','B-2-2','B-2-3'],
+   detail:'MFA rollout 78%, 3 days behind.',dri:'Fractional CIO'},
+  {name:'Enhancement',q:'B-3',st:'green',cs:'COO',
+   c:['#6a4020','#7a5030','#8a6040'],reach:7,
+   subs:['Review','Enhancement','Correction'],codes:['B-3-1','B-3-2','B-3-3'],
+   detail:'Brand guidelines published. PR coverage up 15%.',dri:'CMO · James Park'},
+  {name:'New Sales',q:'C-1',st:'green',cs:'COO',
+   c:['#a02010','#b83020','#cc4030'],reach:5,
+   subs:['Connect','Presentations','Close'],codes:['C-1-1','C-1-2','C-1-3'],
+   detail:'Pipeline $4.2M. 3 deals closing Q3.',dri:'VP Sales · Sarah Chen'},
+  {name:'Operations',q:'C-2',st:'amber',cs:'COO',
+   c:['#3a2010','#4a2818','#5a3820'],reach:4,
+   subs:['Client Support','Product Delivery','Project Mgmt'],codes:['C-2-1','C-2-2','C-2-3'],
+   detail:'ERP cutover delayed 3 weeks.',dri:'COO · David Marsh'},
+  {name:'Repeat\nSales',q:'C-3',st:'green',cs:'CMO',
+   c:['#b04868','#cc5878','#d86888'],reach:3,
+   subs:['Client Relations','Client Satisfaction','Client Communication'],codes:['C-3-1','C-3-2','C-3-3'],
+   detail:'NPS 67. Churn 1.8%. 3 expansions.',dri:'VP CS · Maria Ellis'},
+  {name:'Accounting',q:'D-1',st:'green',cs:'CFO',
+   c:['#107030','#208840','#30a050'],reach:1,
+   subs:['Assets','Payables','Receivables'],codes:['D-1-1','D-1-2','D-1-3'],
+   detail:'Cash runway 18 months. AR 94%.',dri:'CFO · Robert Kim'},
+  {name:'Finance',q:'D-2',st:'green',cs:'CFO',
+   c:['#48a060','#58b070','#68c080'],reach:2,
+   subs:['Investments','Finance','Finance'],codes:['D-2-1','D-2-2','D-2-3'],
+   detail:'SOC 2 passed. Cyber insurance renewed.',dri:'CFO · Robert Kim'},
+  {name:'Legal\nServices',q:'D-3',st:'green',cs:'CBDO',
+   c:['#0a6040','#107850','#189060'],reach:3,
+   subs:['Client/Vendor Liaison','Mediation','Zone Liaison'],codes:['D-3-1','D-3-2','D-3-3'],
+   detail:'3 contracts closed. IP filing submitted.',dri:'GC · Angela Moore'},
+  {name:'Marketing',q:'A-1',st:'green',cs:'CBDO',
+   c:['#9878c8','#a888d8','#b898e0'],reach:12,
+   subs:['Promotion','Public Relations','Marketing'],codes:['A-1-1','A-1-2','A-1-3'],
+   detail:'Lead volume up 22% MoM. Brand campaign live.',dri:'CMO · James Park'},
+];
+
+// Sort by reach ascending for ring order (lowest=outermost influence ring)
+const RING_ORDER=[...DEPTS.map((d,i)=>({...d,i}))].sort((a,b)=>a.reach-b.reach||a.i-b.i);
+const INFLUENCE_RINGS=RING_ORDER.map((d,ri)=>{
+  const rOut=R_SUB_IN-ri*(RING_W+1);
+  return {d, rOut, rIn:rOut-RING_W};
+});
+
+const STATUS={green:'#4caf50',amber:'#ff9800',red:'#f44336'};
+const GREY='#666';  // default stripe color when no status saved
+const BADGE={green:{bg:'#1a3a1a',fg:'#4caf50'},amber:{bg:'#3a2a00',fg:'#ff9800'},red:{bg:'#3a0a0a',fg:'#f44336'}};
+const SL={green:'On track',amber:'Watch',red:'At risk'};
+
+function polar(r,deg){const a=(deg-90)*Math.PI/180;return[r*Math.cos(a),r*Math.sin(a)];}
+function arcSector(r1,r2,a0,a1){
+  const[x0,y0]=polar(r2,a0),[x1,y1]=polar(r2,a1);
+  const[x2,y2]=polar(r1,a1),[x3,y3]=polar(r1,a0);
+  const lg=(a1-a0)>180?1:0;
+  return `M${x0},${y0} A${r2},${r2} 0 ${lg} 1 ${x1},${y1} L${x2},${y2} A${r1},${r1} 0 ${lg} 0 ${x3},${y3} Z`;
+}
+function mk(tag,attrs,par){
+  const e=document.createElementNS(NS,tag);
+  for(const[k,v] of Object.entries(attrs)) e.setAttribute(k,v);
+  if(par) par.appendChild(e);
+  return e;
+}
+function radRot(mid){const m=((mid%360)+360)%360;return m>180?m+90:m-90;}
+function radTxt(x,y,text,size,fill,mid,w){
+  const t=mk('text',{x,y,'text-anchor':'middle','dominant-baseline':'middle',
+    'font-size':size,'font-weight':w||'700',fill,
+    'stroke':'rgba(0,0,0,0.7)','stroke-width':'0.5','paint-order':'stroke',
+    transform:`rotate(${radRot(mid)},${x},${y})`},svg);
+  t.textContent=text;
+}
+
+let _pid=0;
+const defs=mk('defs',{},svg);
+function arcTxt(text,r,a0,a1,size,fill,bold){
+  const id='tp'+(++_pid);
+  const mid=(a0+a1)/2;
+  const flip=mid>90&&mid<270;
+  const[pa,pb]=flip?[polar(r,a1),polar(r,a0)]:[polar(r,a0),polar(r,a1)];
+  const sw=flip?0:1;
+  mk('path',{id,d:`M${pa[0]},${pa[1]} A${r},${r} 0 0 ${sw} ${pb[0]},${pb[1]}`,fill:'none'},defs);
+  const t=mk('text',{'font-size':size,'font-weight':bold?'700':'500',fill,
+    'stroke':'rgba(0,0,0,0.65)','stroke-width':'0.5','paint-order':'stroke'},svg);
+  mk('textPath',{href:'#'+id,'text-anchor':'middle',startOffset:'50%'},t).textContent=text;
+}
+
+// BG
+mk('rect',{x:-420,y:-420,width:840,height:840,fill:'#0a1628'},svg);
+// Yellow diamond border
+mk('polygon',{points:'0,-400 400,0 0,400 -400,0',fill:'none',
+  stroke:'rgba(220,210,30,0.7)','stroke-width':'2','stroke-dasharray':'8,5'},svg);
+
+// Draw influence rings (lowest reach outermost, highest innermost = closest to CEO)
+INFLUENCE_RINGS.forEach(({d,rOut,rIn})=>{
+  for(let s=0;s<N;s++){
+    let covered=false;
+    for(let r=0;r<d.reach;r++) if(((d.i-r)%N+N)%N===s){covered=true;break;}
+    const a0=START+s*SDEG+GAP, a1=START+(s+1)*SDEG-GAP;
+    mk('path',{d:arcSector(rIn,rOut,a0,a1),
+      fill:covered?d.c[1]:'#101828',
+      stroke:'#0a1628','stroke-width':'0.8'},svg);
+  }
+  
+});
+
+const dpSegs=[];
+const statusStripes=[];
+DEPTS.forEach((d,i)=>{
+  const a0=START+i*SDEG, a1=a0+SDEG, mid=a0+SDEG/2;
+
+  // STATUS stripe — outer ring, grey until a saved status is applied
+  const stripe=mk('path',{d:arcSector(343,350,a0+GAP,a1-GAP),
+    fill:GREY,stroke:'#0a1628','stroke-width':'0.8'},svg);
+  stripe.dataset.i=i; stripe.addEventListener('click',()=>tap(d,i));
+  statusStripes[i]=stripe;
+
+  // CODE ring — dark with colored small text
+  d.codes.forEach((code,ci)=>{
+    const sw=(SDEG-GAP*2)/3;
+    const s0=a0+GAP+ci*sw, s1=s0+sw-GAP*0.3, smid=(s0+s1)/2;
+    mk('path',{d:arcSector(R_CODE_IN,R_CODE_OUT,s0,s1),
+      fill:'#0d1428',stroke:'rgba(60,60,140,0.5)','stroke-width':'0.5'},svg)
+      .addEventListener('click',()=>tap(d,i));
+    const[tx,ty]=polar((R_CODE_IN+R_CODE_OUT)/2,smid);
+    radTxt(tx,ty,code,6.5,d.c[1],smid,'600');
+  });
+
+  // DEPT ring — navy, curved white text
+  const dp=mk('path',{d:arcSector(R_DEPT_IN,R_DEPT_OUT,a0+GAP,a1-GAP),
+    fill:'#1a2a6c',stroke:'rgba(40,60,160,0.6)','stroke-width':'1.2'},svg);
+  dp.dataset.i=i; dp.addEventListener('click',()=>tap(d,i)); dpSegs.push(dp);
+
+  // Curved dept name text
+  const deptR=(R_DEPT_IN+R_DEPT_OUT)/2;
+  const lines=d.name.split('\n');
+  if(lines.length===1){
+    arcTxt(d.name,deptR,a0+GAP+1,a1-GAP-1,11.5,'#ffffff',true);
+  } else {
+    arcTxt(lines[0],deptR+7,a0+GAP+1,a1-GAP-1,10,'#ffffff',true);
+    arcTxt(lines[1],deptR-7,a0+GAP+1,a1-GAP-1,10,'#ffffff',true);
+  }
+
+  // SUB ring — 3 slices, own colors, radial text
+  if(i===11){
+    // Marketing: ONE solid wedge, no internal divisions
+    mk('path',{d:arcSector(0,R_SUB_OUT,a0+GAP,a1-GAP),
+      fill:d.c[1],stroke:'none'},svg)
+      .addEventListener('click',()=>tap(d,i));
+    d.subs.forEach((s,si)=>{
+      const sw=(SDEG-GAP*2)/3;
+      const smid=a0+GAP+si*sw+sw/2;
+      const[tx,ty]=polar(R_SUB_OUT*0.82,smid);
+      radTxt(tx,ty,s,si===1?10:8.5,'#111',smid,si===1?'800':'600');
+    });
+  } else {
+    d.subs.forEach((s,si)=>{
+      const sw=(SDEG-GAP*2)/3;
+      const s0=a0+GAP+si*sw, s1=(si===2)?(a1-GAP):(s0+sw), smid=(s0+s1)/2;
+      mk('path',{d:arcSector(R_SUB_IN,R_SUB_OUT,s0,s1),
+        fill:d.c[1],stroke:'none','stroke-width':'0'},svg)
+        .addEventListener('click',()=>tap(d,i));
+      const[tx,ty]=polar(R_SUB_OUT*0.82,smid);
+      const bright=parseInt(d.c[si].slice(1,3),16)>150;
+      radTxt(tx,ty,s,si===1?10:8.5,bright?'#111':'#fff',smid,si===1?'800':'600');
+    });
+  }
+
+  // Quad label — floating outside, yellow, horizontal
+  const[qx,qy]=polar(R_QUAD_LBL,mid);
+  mk('text',{x:qx,y:qy,'text-anchor':'middle','dominant-baseline':'middle',
+    'font-size':'14','font-weight':'700',fill:'rgba(230,220,40,1)'},svg).textContent=d.q;
+});
+
+// Marketing influence ring — full circle, light purple, closest to CEO
+mk('circle',{cx:0,cy:0,r:52,fill:'#a888d8',stroke:'none'},svg);
+
+
+
+
+
+// R&D influence ring — just outside Marketing ring, covers all except Marketing
+(function(){
+  const rd_color = '#6644bb'; // R&D purple
+  for(let s=0;s<N;s++){
+    if(s===11) continue; // skip Marketing segment
+    const a0=START+s*SDEG+GAP, a1=START+(s+1)*SDEG-GAP;
+    mk('path',{d:arcSector(52,63,a0,a1),fill:rd_color,stroke:'none'},svg);
+  }
+})();
+
+
+// Business Channels ring — covers all except Marketing(11) and R&D(0)
+(function(){
+  const bc_color = '#3a1870';
+  for(let s=0;s<N;s++){
+    if(s===0||s===11) continue;
+    const a0=START+s*SDEG+GAP, a1=START+(s+1)*SDEG-GAP;
+    mk('path',{d:arcSector(63,74,a0,a1),fill:bc_color,stroke:'none'},svg);
+  }
+  // Boundary lines to CEO center
+  const bc_a0=START+1*SDEG+GAP, bc_a1=START+2*SDEG-GAP;
+  const[x1,y1]=polar(0,bc_a0),[x2,y2]=polar(R_SUB_OUT,bc_a0);
+  const[x3,y3]=polar(0,bc_a1),[x4,y4]=polar(R_SUB_OUT,bc_a1);
+  mk('line',{x1,y1,x2,y2,stroke:'#0a1628','stroke-width':'1.5'},svg);
+  mk('line',{x1:x3,y1:y3,x2:x4,y2:y4,stroke:'#0a1628','stroke-width':'1.5'},svg);
+})();
+
+
+// Staff Services ring — skips Marketing(11), R&D(0), Business Channels(1)
+(function(){
+  const color = '#c8b810'; // yellow
+  for(let s=0;s<N;s++){
+    if(s===0||s===1||s===11) continue;
+    const a0=START+s*SDEG+GAP, a1=START+(s+1)*SDEG-GAP;
+    mk('path',{d:arcSector(74,85,a0,a1),fill:color,stroke:'none'},svg);
+  }
+  // Boundary lines to CEO
+  const a0=START+2*SDEG+GAP, a1=START+3*SDEG-GAP;
+  const[x1,y1]=polar(0,a0),[x2,y2]=polar(R_SUB_OUT,a0);
+  const[x3,y3]=polar(0,a1),[x4,y4]=polar(R_SUB_OUT,a1);
+  mk('line',{x1,y1,x2,y2,stroke:'#0a1628','stroke-width':'1.5'},svg);
+  mk('line',{x1:x3,y1:y3,x2:x4,y2:y4,stroke:'#0a1628','stroke-width':'1.5'},svg);
+})();
+
+
+// Systems ring — skips Marketing(11), R&D(0), Business Channels(1), Staff Services(2)
+(function(){
+  const color = '#9a7040';
+  for(let s=0;s<N;s++){
+    if(s===0||s===1||s===2||s===11) continue;
+    const a0=START+s*SDEG+GAP, a1=START+(s+1)*SDEG-GAP;
+    mk('path',{d:arcSector(85,96,a0,a1),fill:color,stroke:'none'},svg);
+  }
+  const a0=START+3*SDEG+GAP, a1=START+4*SDEG-GAP;
+  const[x1,y1]=polar(0,a0),[x2,y2]=polar(R_SUB_OUT,a0);
+  const[x3,y3]=polar(0,a1),[x4,y4]=polar(R_SUB_OUT,a1);
+  mk('line',{x1,y1,x2,y2,stroke:'#0a1628','stroke-width':'1.5'},svg);
+  mk('line',{x1:x3,y1:y3,x2:x4,y2:y4,stroke:'#0a1628','stroke-width':'1.5'},svg);
+})();
+
+
+// Communications ring — flush against Systems, skips 11,0,1,2,3
+(function(){
+  const color = '#7a5030';
+  for(let s=0;s<N;s++){
+    if(s===0||s===1||s===2||s===3||s===11) continue;
+    const a0=START+s*SDEG+GAP, a1=START+(s+1)*SDEG-GAP;
+    mk('path',{d:arcSector(96,107,a0,a1),fill:color,stroke:'none'},svg);
+  }
+  const a0=START+4*SDEG+GAP, a1=START+5*SDEG-GAP;
+  const[x1,y1]=polar(0,a0),[x2,y2]=polar(R_SUB_OUT,a0);
+  const[x3,y3]=polar(0,a1),[x4,y4]=polar(R_SUB_OUT,a1);
+  mk('line',{x1,y1,x2,y2,stroke:'#0a1628','stroke-width':'1.5'},svg);
+  mk('line',{x1:x3,y1:y3,x2:x4,y2:y4,stroke:'#0a1628','stroke-width':'1.5'},svg);
+})();
+
+
+// New Sales ring — penetrates Operations,Repeat Sales,Accounting,Finance,Legal only
+(function(){
+  const color = '#b83020';
+  const skip=[0,1,2,3,4,11];
+  for(let s=0;s<N;s++){
+    if(skip.includes(s)) continue;
+    const a0=START+s*SDEG+GAP, a1=START+(s+1)*SDEG-GAP;
+    mk('path',{d:arcSector(107,118,a0,a1),fill:color,stroke:'none'},svg);
+  }
+  const a0=START+5*SDEG+GAP, a1=START+6*SDEG-GAP;
+  const[x1,y1]=polar(0,a0),[x2,y2]=polar(R_SUB_OUT,a0);
+  const[x3,y3]=polar(0,a1),[x4,y4]=polar(R_SUB_OUT,a1);
+  mk('line',{x1,y1,x2,y2,stroke:'#0a1628','stroke-width':'1.5'},svg);
+  mk('line',{x1:x3,y1:y3,x2:x4,y2:y4,stroke:'#0a1628','stroke-width':'1.5'},svg);
+})();
+
+
+// Operations ring — covers Repeat Sales, Accounting, Finance, Legal
+(function(){
+  const color = '#4a2818';
+  const skip=[0,1,2,3,4,5,11];
+  for(let s=0;s<N;s++){
+    if(skip.includes(s)) continue;
+    const a0=START+s*SDEG+GAP, a1=START+(s+1)*SDEG-GAP;
+    mk('path',{d:arcSector(118,129,a0,a1),fill:color,stroke:'none'},svg);
+  }
+  const a0=START+6*SDEG+GAP, a1=START+7*SDEG-GAP;
+  const[x1,y1]=polar(0,a0),[x2,y2]=polar(R_SUB_OUT,a0);
+  const[x3,y3]=polar(0,a1),[x4,y4]=polar(R_SUB_OUT,a1);
+  mk('line',{x1,y1,x2,y2,stroke:'#0a1628','stroke-width':'1.5'},svg);
+  mk('line',{x1:x3,y1:y3,x2:x4,y2:y4,stroke:'#0a1628','stroke-width':'1.5'},svg);
+})();
+
+// Repeat Sales ring — covers Accounting, Finance, Legal
+(function(){
+  const color = '#cc5878';
+  const skip=[0,1,2,3,4,5,6,11];
+  for(let s=0;s<N;s++){
+    if(skip.includes(s)) continue;
+    const a0=START+s*SDEG+GAP, a1=START+(s+1)*SDEG-GAP;
+    mk('path',{d:arcSector(129,140,a0,a1),fill:color,stroke:'none'},svg);
+  }
+  const a0=START+7*SDEG+GAP, a1=START+8*SDEG-GAP;
+  const[x1,y1]=polar(0,a0),[x2,y2]=polar(R_SUB_OUT,a0);
+  const[x3,y3]=polar(0,a1),[x4,y4]=polar(R_SUB_OUT,a1);
+  mk('line',{x1,y1,x2,y2,stroke:'#0a1628','stroke-width':'1.5'},svg);
+  mk('line',{x1:x3,y1:y3,x2:x4,y2:y4,stroke:'#0a1628','stroke-width':'1.5'},svg);
+})();
+
+
+
+
+
+// Accounting ring — covers Accounting(8), Finance(9), Legal(10)
+(function(){
+  const color = '#208840';
+  const cover=[8,9,10];
+  for(let s=0;s<N;s++){
+    if(!cover.includes(s)) continue;
+    const a0=START+s*SDEG+GAP, a1=START+(s+1)*SDEG-GAP;
+    mk('path',{d:arcSector(140,151,a0,a1),fill:color,stroke:'none'},svg);
+  }
+  const a0=START+8*SDEG+GAP, a1=START+9*SDEG-GAP;
+  const[x1,y1]=polar(0,a0),[x2,y2]=polar(R_SUB_OUT,a0);
+  const[x3,y3]=polar(0,a1),[x4,y4]=polar(R_SUB_OUT,a1);
+  mk('line',{x1,y1,x2,y2,stroke:'#0a1628','stroke-width':'1.5'},svg);
+  mk('line',{x1:x3,y1:y3,x2:x4,y2:y4,stroke:'#0a1628','stroke-width':'1.5'},svg);
+})();
+
+
+// Finance ring — covers Finance(9) and Legal Services(10)
+(function(){
+  const color = '#58b070';
+  const cover=[9,10];
+  for(let s=0;s<N;s++){
+    if(!cover.includes(s)) continue;
+    const a0=START+s*SDEG+GAP, a1=START+(s+1)*SDEG-GAP;
+    mk('path',{d:arcSector(151,162,a0,a1),fill:color,stroke:'none'},svg);
+  }
+  const a0=START+9*SDEG+GAP, a1=START+10*SDEG-GAP;
+  const[x1,y1]=polar(0,a0),[x2,y2]=polar(R_SUB_OUT,a0);
+  const[x3,y3]=polar(0,a1),[x4,y4]=polar(R_SUB_OUT,a1);
+  mk('line',{x1,y1,x2,y2,stroke:'#0a1628','stroke-width':'1.5'},svg);
+  mk('line',{x1:x3,y1:y3,x2:x4,y2:y4,stroke:'#0a1628','stroke-width':'1.5'},svg);
+})();
+
+
+// Legal Services ring — covers only Legal Services(10)
+(function(){
+  const color = '#107850';
+  const a0=START+10*SDEG+GAP, a1=START+11*SDEG-GAP;
+  mk('path',{d:arcSector(162,173,a0,a1),fill:color,stroke:'none'},svg);
+  const[x1,y1]=polar(0,a0),[x2,y2]=polar(R_SUB_OUT,a0);
+  const[x3,y3]=polar(0,a1),[x4,y4]=polar(R_SUB_OUT,a1);
+  mk('line',{x1,y1,x2,y2,stroke:'#0a1628','stroke-width':'1.5'},svg);
+  mk('line',{x1:x3,y1:y3,x2:x4,y2:y4,stroke:'#0a1628','stroke-width':'1.5'},svg);
+})();
+
+// Marketing boundary lines — extend all the way to CEO center
+(function(){
+  const mkt_a0 = START + 11*SDEG + GAP;
+  const mkt_a1 = START + 12*SDEG - GAP;
+  const[x1,y1]=polar(0, mkt_a0), [x2,y2]=polar(R_SUB_OUT, mkt_a0);
+  const[x3,y3]=polar(0, mkt_a1), [x4,y4]=polar(R_SUB_OUT, mkt_a1);
+  mk('line',{x1,y1,x2,y2,stroke:'#0a1628','stroke-width':'1.5'},svg);
+  mk('line',{x1:x3,y1:y3,x2:x4,y2:y4,stroke:'#0a1628','stroke-width':'1.5'},svg);
+})();
+
+// Ring borders — no full circles, dept boundaries only via sector gaps
+
+// HUB — 4 quadrants + CEO center
+(function(){
+  const R=R_HUB;
+  // CBDO wraps around top (315→45), needs two arcs
+  // COS: 45→135, COO: 135→225, CFO: 225→315
+  mk('path',{d:arcSector(15,R,315,360),fill:'#5544aa',stroke:'#0a1628','stroke-width':'1.5'},svg);
+  mk('path',{d:arcSector(15,R,0,45),  fill:'#5544aa',stroke:'#0a1628','stroke-width':'1.5'},svg);
+  mk('path',{d:arcSector(15,R,45,135), fill:'#b8a800',stroke:'#0a1628','stroke-width':'1.5'},svg);
+  mk('path',{d:arcSector(15,R,135,225),fill:'#aa3020',stroke:'#0a1628','stroke-width':'1.5'},svg);
+  mk('path',{d:arcSector(15,R,225,315),fill:'#208840',stroke:'#0a1628','stroke-width':'1.5'},svg);
+  // Labels
+  const quads=[
+    {a0:315,a1:405, color:'#5544aa', label:'CBDO'},
+    {a0:45, a1:135, color:'#b8a800', label:'COS'},
+    {a0:135,a1:225, color:'#aa3020', label:'COO'},
+    {a0:225,a1:315, color:'#208840', label:'CFO'},
+  ];
+  quads.forEach(({a0,a1,color,label})=>{
+    const mid=(a0+a1)/2;
+    const[x,y]=polar((15+R)/2,mid);
+    const rot=mid>180?mid+90:mid-90;
+    const t=mk('text',{x,y,'text-anchor':'middle','dominant-baseline':'middle',
+      'font-size':'9','font-weight':'800',fill:'#ffffff',
+      'stroke':'rgba(0,0,0,0.7)','stroke-width':'0.5','paint-order':'stroke',
+      transform:`rotate(${rot},${x},${y})`},svg);
+    t.textContent=label;
+  });
+  mk('circle',{cx:0,cy:0,r:14,fill:'#0d1a4a',stroke:'rgba(200,200,255,0.3)','stroke-width':'1'},svg);
+  mk('text',{x:0,y:0,'text-anchor':'middle','dominant-baseline':'middle',
+    'font-size':'10','font-weight':'900',fill:'#e8c820'},svg).textContent='CEO';
+})();
+
+function tap(d,i){
+  dpSegs.forEach((s,j)=>{
+    s.setAttribute('stroke',j===i?'#fff':'rgba(40,60,160,0.6)');
+    s.setAttribute('stroke-width',j===i?'3':'1.2');
+  });
+  const st=currentStatus(i);
+  const b=BADGE[st],cl=st==='green'?'ok':st==='amber'?'warn':'bad';
+  document.getElementById('info').className=cl;
+  document.getElementById('info').innerHTML=`<div class="iname">${d.name.replace('\n',' ')}</div>
+    <span class="ibadge" style="background:${b.bg};color:${b.fg}">${SL[st]}</span>
+    <div class="itext">${d.detail}</div>
+    <div class="idri">DRI: ${d.dri} &nbsp;·&nbsp; Quadrant ${d.q}</div>`;
+  openModal(i);
+}
+
+/* ---- Status persistence + modal ---- */
+const KEY=i=>'ceoWheelDept-'+i;
+function loadSaved(i){try{return JSON.parse(localStorage.getItem(KEY(i)))||null;}catch(e){return null;}}
+// In-memory state per dept: {status, notes, ts}. status null => grey/unset.
+const deptState=[];
+function currentStatus(i){return deptState[i].status||DEPTS[i].st;}
+function recolor(i,status){statusStripes[i].setAttribute('fill',status?STATUS[status]:GREY);}
+function relTime(ts){
+  if(!ts) return 'Not yet updated';
+  const s=Math.floor((Date.now()-ts)/1000);
+  if(s<60) return 'Last updated: just now';
+  const m=Math.floor(s/60); if(m<60) return `Last updated: ${m} minute${m!==1?'s':''} ago`;
+  const h=Math.floor(m/60); if(h<24) return `Last updated: ${h} hour${h!==1?'s':''} ago`;
+  const dd=Math.floor(h/24); return `Last updated: ${dd} day${dd!==1?'s':''} ago`;
+}
+
+// On load: read every dept's saved status from localStorage, hold its notes in
+// memory, and recolor its stripe. No saved status => default grey.
+DEPTS.forEach((d,i)=>{
+  const s=loadSaved(i);
+  deptState[i]={status:(s&&s.status)||null, notes:(s&&s.notes)||'', ts:(s&&s.ts)||null};
+  recolor(i, deptState[i].status);
+});
+
+let modalIdx=null, modalStatus=null;
+const modal=document.getElementById('modal');
+function updateColorButtons(){
+  document.querySelectorAll('.cbtn').forEach(b=>b.classList.toggle('sel',b.dataset.c===modalStatus));
+}
+function openModal(i){
+  modalIdx=i;
+  const d=DEPTS[i], st=deptState[i];
+  modalStatus=st.status||d.st;
+  document.getElementById('mTitle').textContent=d.name.replace('\n',' ');
+  document.getElementById('mNotes').value=st.notes||'';
+  document.getElementById('mUpdated').textContent=relTime(st.ts);
+  updateColorButtons();
+  modal.classList.add('show');
+}
+function closeModal(){modal.classList.remove('show');modalIdx=null;}
+document.querySelectorAll('.cbtn').forEach(b=>
+  b.addEventListener('click',()=>{modalStatus=b.dataset.c;updateColorButtons();}));
+document.getElementById('mSave').addEventListener('click',()=>{
+  if(modalIdx===null)return;
+  const notes=document.getElementById('mNotes').value.trim();
+  const rec={status:modalStatus,notes,ts:Date.now()};
+  deptState[modalIdx]=rec;
+  localStorage.setItem(KEY(modalIdx),JSON.stringify(rec));
+  recolor(modalIdx,modalStatus);
+  closeModal();
+});
+document.getElementById('mCancel').addEventListener('click',closeModal);
+modal.addEventListener('click',e=>{if(e.target===modal)closeModal();});
+
+/* ---- PWA: register service worker for offline use ---- */
+if('serviceWorker' in navigator){
+  window.addEventListener('load',()=>{
+    navigator.serviceWorker.register('sw.js').catch(err=>console.warn('SW registration failed:',err));
+  });
+}
+</script>
+</body>
+</html>
