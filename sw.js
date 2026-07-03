@@ -1,5 +1,5 @@
 // CEO Wheel service worker — offline app shell cache
-const CACHE = 'ceo-wheel-v1';
+const CACHE = 'ceo-wheel-v2';
 const ASSETS = [
   './',
   './index.html',
